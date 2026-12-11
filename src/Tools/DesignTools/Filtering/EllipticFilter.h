@@ -43,6 +43,14 @@ public:
   /// @brief Performs complete elliptic filter synthesis
   void synthesize();
 
+  /// @brief Indicates whether the last synthesis failed
+  /// @details Only Chebyshev Type II designs can fail: not every
+  /// (order, stopband attenuation) pair has a positive-valued LC ladder.
+  bool hasError() const { return Error; }
+
+  /// @brief Human readable description of the last synthesis error
+  QString errorMessage() const { return ErrorMessage; }
+
   /// @brief Enables semi-lumped implementation mode
   /// @param mode true to use transmission line stubs (Type S only)
   void setSemilumpedMode(bool mode) { this->semilumped = mode; }
@@ -56,6 +64,17 @@ private:
   double RL;                            ///< Load resistance (Type A/B/C differ from source)
   bool semilumped = false;              ///< Enable transmission line stub replacement
   unsigned int virtual_nodes;           ///< Hidden nodes for schematic clarity
+  bool Error = false;                   ///< Set when the prototype could not be computed
+  QString ErrorMessage;                 ///< Description of the error
+
+  /// @brief Calculates the Chebyshev Type II (inverse Chebyshev) prototype
+  /// @details The prototype is stored using the same Type S layout as the
+  /// elliptic filter, so that all the schematic builders (lowpass, highpass,
+  /// bandpass, bandstop and semilumped) can be reused. The frequency
+  /// normalisation is such that the stopband edge (where the attenuation
+  /// reaches Specification.as) is 1 rad/s.
+  /// @return true on success. Otherwise Error and ErrorMessage are set.
+  bool ChebyshevTypeII();
 
   /// @brief Calculates Type S elliptic filter prototype (equal terminations)
   /// @details Type S has equal source and load impedances

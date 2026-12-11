@@ -39,6 +39,7 @@ Synthesize schematics for a range of RF building blocks directly inside the tool
 |---|---|
 | Lumped LC — Canonical | LPF / HPF / BPF / BSF |
 | Lumped LC — Elliptic | LPF / HPF / BPF / BSF |
+| Lumped LC — Chebyshev II (inverse Chebyshev, odd orders 3–11) | LPF / HPF / BPF / BSF |
 | Lumped LC — Direct-coupled | BPF |
 | Stepped-Z | LPF |
 | Quarter-wavelength | BPF / BSF |

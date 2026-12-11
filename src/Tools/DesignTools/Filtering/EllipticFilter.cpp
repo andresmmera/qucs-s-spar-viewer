@@ -7,6 +7,11 @@
 /// @license GPL-3.0-or-later
 
 #include "EllipticFilter.h"
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <numeric>
+#include <vector>
 
 /* Reference:
  *  [1] "Elliptic Approximation and Elliptic Filter Design on Small Computers",
@@ -17,7 +22,311 @@
          LANCASTER. JOHN WILEY & SONS, INC. 2001. page 119. Eq. 5.9
 */
 
+//*****************************************************************************
+//  Chebyshev Type II (inverse Chebyshev) prototype
+//*****************************************************************************
+// The response is |S21|^2 = e^2 Tn^2(1/w) / (1 + e^2 Tn^2(1/w)), with
+// e = 1/sqrt(10^(As/10) - 1), so that the attenuation is As dB at w = 1 and
+// the stopband is equiripple, with transmission zeros at
+// w_k = 1/cos((2k-1)pi/(2n)).
+//
+// The ladder is synthesised from the reactance function z11 of the lossless
+// two-port (Darlington). With x = s^2, the shunt-first admittance is
+// Y11 = s a(x)/b(x), where b = Even(D) and a = (Odd(D) + s^n)/s, being D(s)
+// the Hurwitz denominator of S21. Each transmission zero is then removed by
+// taking out a partial shunt capacitor, which moves a zero of Y11 to the
+// jw_k axis, followed by the full removal of the resulting pole as a parallel
+// LC series arm. The result is the same C - (L||C) - C - ... ladder as the
+// elliptic Type S filter, hence the schematic builders are shared.
+//
+// Only odd orders are realisable. An even-order Chebyshev II filter has 0 dB
+// attenuation at DC but a finite attenuation (As) at infinity. A lossless
+// ladder with a resistive load can't do that without a transformer.
+namespace {
+
+typedef long double ld;
+typedef std::vector<ld> Poly; // Ascending coefficients
+
+ld polyEval(const Poly &p, ld x) {
+  ld y = 0;
+  for (int i = static_cast<int>(p.size()) - 1; i >= 0; i--) {
+    y = y * x + p[i];
+  }
+  return y;
+}
+
+// Divides p(x) by (x - r) and returns the quotient. The remainder is discarded
+Poly polyDeflate(const Poly &p, ld r) {
+  int n = static_cast<int>(p.size()) - 1;
+  Poly q(n > 0 ? n : 1, 0.0L);
+  if (n < 1) {
+    return q;
+  }
+  q[n - 1] = p[n];
+  for (int i = n - 1; i >= 1; i--) {
+    q[i - 1] = p[i] + r * q[i];
+  }
+  return q;
+}
+
+struct ChebIILadder {
+  std::vector<ld> Cshunt; // m+1 shunt capacitors, in physical order
+  std::vector<ld> L;      // m inductors of the parallel LC arms
+  std::vector<ld> Carm;   // m capacitors of the parallel LC arms
+};
+
+// Extracts the ladder for an odd order n and a stopband attenuation as (dB).
+// 'order' is the sequence in which the transmission zeros (sorted by
+// ascending frequency) are removed. Returns false if the numbers are not
+// finite
+bool chebIIExtract(int n, double as, const std::vector<int> &order,
+                   ChebIILadder &out) {
+  const int m = (n - 1) / 2;
+  const ld eps = 1.0L / sqrtl(powl(10.0L, as / 10.0L) - 1.0L);
+  const ld v = asinhl(1.0L / eps) / n;
+  const ld pi = 3.14159265358979323846264338327950288L;
+
+  // Denominator D(s) = prod (s - p_k), with
+  // p_k = 1/(-sinh(v) sin(th_k) + j cosh(v) cos(th_k))
+  std::vector<std::complex<ld>> d(1, std::complex<ld>(1.0L, 0.0L));
+  for (int k = 1; k <= n; k++) {
+    ld th = (2 * k - 1) * pi / (2.0L * n);
+    std::complex<ld> pk =
+        1.0L / std::complex<ld>(-sinhl(v) * sinl(th), coshl(v) * cosl(th));
+    std::vector<std::complex<ld>> nd(d.size() + 1, std::complex<ld>(0, 0));
+    for (size_t i = 0; i < d.size(); i++) {
+      nd[i + 1] += d[i];
+      nd[i] -= pk * d[i];
+    }
+    d = nd;
+  }
+
+  // Split D(s) in even and odd parts as polynomials of x = s^2
+  Poly b(m + 1), a(m + 1);
+  for (int i = 0; i <= m; i++) {
+    b[i] = d[2 * i].real();
+    a[i] = d[2 * i + 1].real();
+  }
+  a[m] += 1.0L; // + s^n
+
+  out.Cshunt.clear();
+  out.L.clear();
+  out.Carm.clear();
+
+  for (size_t t = 0; t < order.size(); t++) {
+    ld wz = 1.0L / cosl((2 * (order[t] + 1) - 1) * pi / (2.0L * n));
+    ld xz = -wz * wz;
+
+    // Partial removal of a shunt capacitor: Y' = Y - s c has a zero at x = xz
+    ld c = polyEval(a, xz) / polyEval(b, xz);
+    Poly a2(a.size());
+    for (size_t i = 0; i < a.size(); i++) {
+      a2[i] = a[i] - c * b[i];
+    }
+    Poly q = polyDeflate(a2, xz);
+
+    // Z' = b/(s (x - xz) q) = k s/(s^2 + wz^2) + ...
+    ld k = polyEval(b, xz) / (xz * polyEval(q, xz));
+
+    // Parallel LC arm: Z = k s/(s^2 + wz^2) -> C = 1/k; L = k/wz^2
+    out.Cshunt.push_back(c);
+    out.Carm.push_back(1.0L / k);
+    out.L.push_back(k / (wz * wz));
+
+    // Remainder
+    Poly num(b.size());
+    for (size_t i = 0; i < b.size(); i++) {
+      num[i] = b[i] - (i >= 1 && i - 1 < q.size() ? k * q[i - 1] : 0.0L);
+    }
+    b = polyDeflate(num, xz);
+    a = q;
+  }
+
+  // What's left is the last shunt capacitor: Y = s a0/b0
+  out.Cshunt.push_back(a[0] / b[0]);
+
+  // Sanity check
+  for (size_t i = 0; i < out.L.size(); i++) {
+    if (!std::isfinite(static_cast<double>(out.Cshunt[i])) ||
+        !std::isfinite(static_cast<double>(out.L[i])) ||
+        !std::isfinite(static_cast<double>(out.Carm[i]))) {
+      return false;
+    }
+  }
+  return std::isfinite(static_cast<double>(out.Cshunt.back()));
+}
+
+// Smallest element value of the ladder (used to rank the zero orderings)
+ld chebIIMinElement(const ChebIILadder &lad) {
+  ld mn = lad.Cshunt[0];
+  for (ld x : lad.Cshunt) {
+    mn = std::min(mn, x);
+  }
+  for (ld x : lad.L) {
+    mn = std::min(mn, x);
+  }
+  for (ld x : lad.Carm) {
+    mn = std::min(mn, x);
+  }
+  return mn;
+}
+
+// Maximum deviation (dB) between the response of the ladder and the analytic
+// Chebyshev II response. It guards against ill-conditioned designs (high order
+// and very high attenuation) where the polynomial arithmetic loses accuracy.
+double chebIIResponseError(int n, double as, const ChebIILadder &lad) {
+  const ld eps = 1.0L / sqrtl(powl(10.0L, as / 10.0L) - 1.0L);
+  const double freqs[] = {0.2, 0.5, 0.8, 0.95, 1.0, 1.2, 1.6, 2.5, 4.0, 8.0};
+  const size_t m = lad.L.size();
+  ld maxerr = 0;
+
+  for (double w : freqs) {
+    std::complex<ld> s(0.0L, w);
+    std::complex<ld> A(1, 0), B(0, 0), C(0, 0), D(1, 0);
+    for (size_t i = 0; i <= m; i++) {
+      // Shunt capacitor
+      std::complex<ld> c1 = s * lad.Cshunt[i];
+      C += D * c1;
+      A += B * c1;
+      if (i < m) {
+        // Series parallel LC arm
+        std::complex<ld> Z = 1.0L / (1.0L / (s * lad.L[i]) + s * lad.Carm[i]);
+        B += A * Z;
+        D += C * Z;
+      }
+    }
+    ld got = std::abs(2.0L / (A + B + C + D));
+    ld x = 1.0L / w;
+    ld T = (x <= 1.0L) ? cosl(n * acosl(x)) : coshl(n * acoshl(x));
+    ld ref = eps * fabsl(T) / sqrtl(1.0L + eps * eps * T * T);
+    if (ref > 1e-8L && got > 0) {
+      maxerr = std::max(maxerr, fabsl(20.0L * log10l(got / ref)));
+    }
+  }
+  return static_cast<double>(maxerr);
+}
+
+// Looks for the zero removal sequence that gives a ladder with positive
+// elements. Among those, the one with the largest smallest element is chosen
+bool chebIIDesign(int n, double as, ChebIILadder &best) {
+  const int m = (n - 1) / 2;
+  std::vector<int> order(m);
+  std::iota(order.begin(), order.end(), 0);
+
+  bool found = false;
+  ld bestMin = 0;
+  do {
+    ChebIILadder lad;
+    if (!chebIIExtract(n, as, order, lad)) {
+      continue;
+    }
+    ld mn = chebIIMinElement(lad);
+    if (mn > 0 && (!found || mn > bestMin) &&
+        chebIIResponseError(n, as, lad) < 1e-3) {
+      found = true;
+      bestMin = mn;
+      best = lad;
+    }
+  } while (std::next_permutation(order.begin(), order.end()));
+
+  return found;
+}
+
+} // namespace
+
+bool EllipticFilter::ChebyshevTypeII() {
+  Error = false;
+  ErrorMessage.clear();
+
+  const int n = static_cast<int>(Specification.order);
+  const double as = Specification.as;
+
+  if (n < 3 || n > 11 || (n % 2) == 0) {
+    Error = true;
+    ErrorMessage = QString("Chebyshev II: the order must be odd and between 3 "
+                           "and 11.");
+    return false;
+  }
+  if (as <= 0) {
+    Error = true;
+    ErrorMessage = QString("Chebyshev II: the stopband attenuation must be "
+                           "positive.");
+    return false;
+  }
+
+  const int m = (n - 1) / 2; // Number of transmission zero pairs (peaks)
+
+  ChebIILadder lad;
+  if (!chebIIDesign(n, as, lad)) {
+    // Find the minimum attenuation for which the ladder is realisable to give
+    // the user some guidance
+    QString hint;
+    for (double a = std::ceil(as); a <= 150.0; a += 1.0) {
+      ChebIILadder tmp;
+      if (chebIIDesign(n, a, tmp)) {
+        hint = QString(" The stopband attenuation should be at least %1 dB for "
+                       "order %2.")
+                   .arg(a, 0, 'f', 0)
+                   .arg(n);
+        break;
+      }
+    }
+    if (hint.isEmpty()) {
+      hint = QString(" Reduce the filter order.");
+    }
+    Error = true;
+    ErrorMessage =
+        QString("Chebyshev II: no LC ladder with positive element values "
+                "exists for these specifications.") +
+        hint;
+    return false;
+  }
+
+  // Map the ladder (C0 A0 C1 A1 ... A(m-1) Cm) to the Type S layout used by
+  // the schematic builders. The builders place, starting from the load:
+  //   - the sections j = 0, 2, 4, ... (shunt capacitor, then the LC arm)
+  //   - the central shunt capacitor Cshunt[m]
+  //   - the sections K, K-2, ..., 1 (LC arm, then the shunt capacitor)
+  Specification.order = m;
+  Specification.EllipticType = QString("Type S");
+
+  std::fill(Cshunt_LP->begin(), Cshunt_LP->end(), 0.0);
+  std::fill(Lseries_LP->begin(), Lseries_LP->end(), 0.0);
+  std::fill(Cseries_LP->begin(), Cseries_LP->end(), 0.0);
+
+  const int c = (m + 1) / 2; // Sections on the load side
+  for (int q = 0; q < c; q++) {
+    int j = 2 * q;
+    Cshunt_LP->at(j) = static_cast<double>(lad.Cshunt[q]);
+    Lseries_LP->at(j) = static_cast<double>(lad.L[q]);
+    Cseries_LP->at(j) = static_cast<double>(lad.Carm[q]);
+  }
+  Cshunt_LP->at(m) = static_cast<double>(lad.Cshunt[c]);
+
+  int K = m - (m % 2) - 1;
+  for (int r = 0; r < m - c; r++) {
+    Cshunt_LP->at(K) = static_cast<double>(lad.Cshunt[c + 1 + r]);
+    Lseries_LP->at(K) = static_cast<double>(lad.L[c + r]);
+    Cseries_LP->at(K) = static_cast<double>(lad.Carm[c + r]);
+    K -= 2;
+  }
+  return true;
+}
+
 void EllipticFilter::synthesize() {
+  Error = false;
+  ErrorMessage.clear();
+
+  if (Specification.FilterResponse == ChebyshevII) {
+    // The prototype is mapped to the Type S layout. The same schematic
+    // builders are used (lowpass, highpass, bandpass, bandstop and semilumped)
+    if (!ChebyshevTypeII()) {
+      return; // Error set. The schematic is left empty
+    }
+    SynthesizeEllipticFilter();
+    return;
+  }
+
   if (semilumped) {
     Specification.EllipticType =
         QString("Type S"); // Semilumped synthesis is only valid for type S

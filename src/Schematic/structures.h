@@ -92,7 +92,8 @@ enum ResponseType {
   Blichinkoff,
   Bessel,
   LinearPhaseEqError,
-  Gegenbauer
+  Gegenbauer,
+  ChebyshevII ///< Inverse Chebyshev: maximally flat passband, equiripple stopband
 };
 
 ///

@@ -128,6 +128,7 @@ private:
   QLabel* StopbandAttdBLabel;               ///< Stopband attenuation unit
   QComboBox* EllipticTypeCombo;                  ///< Elliptic filter variant selector
   QLabel* EllipticTypeLabel;                ///< Elliptic type label
+  QLabel* SynthesisWarningLabel;            ///< Shown when a design can't be realised
   QStringList DefaultFilterResponses;       ///< Available response types
   /// @}
 
@@ -202,6 +203,10 @@ private:
   /// @brief Populates response type combo box
   /// @return List of available filter responses
   QStringList setItemsResponseTypeCombo();
+
+  /// @brief Tells whether the selected response uses the elliptic ladder builder
+  /// @return true for Elliptic and Chebyshev II
+  bool usesEllipticBuilder() const;
 
   /// @brief Gets frequency scale multiplier from combo box
   /// @param scale Scale string (GHz, MHz, kHz, Hz)
