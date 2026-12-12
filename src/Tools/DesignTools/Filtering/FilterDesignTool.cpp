@@ -184,21 +184,11 @@ FilterDesignTool::FilterDesignTool(QWidget *parent) : QWidget(parent) {
 
   //************** Transmission zeros (Generalized Chebyshev) ****************
   layout_row++;
-  TransmissionZerosLabel = new QLabel("Trans. zeros");
-  TransmissionZerosButton = new QPushButton("Edit zeros...");
-  TransmissionZerosButton->setToolTip(
-      "Set the frequencies of the finite transmission zeros");
-  FilterDesignLayout->addWidget(TransmissionZerosLabel, layout_row, 0);
-  FilterDesignLayout->addWidget(TransmissionZerosButton, layout_row, 1, 1, 2);
-  layout_row++;
-  TransmissionZerosSummary = new QLabel();
-  TransmissionZerosSummary->setWordWrap(true);
-  FilterDesignLayout->addWidget(TransmissionZerosSummary, layout_row, 0, 1, 3);
-  TransmissionZerosLabel->setVisible(false);
-  TransmissionZerosButton->setVisible(false);
-  TransmissionZerosSummary->setVisible(false);
-  connect(TransmissionZerosButton, &QPushButton::clicked, this,
-          &FilterDesignTool::openTransmissionZerosDialog);
+  TransmissionZerosPanel = new TransmissionZerosWidget();
+  TransmissionZerosPanel->setVisible(false);
+  FilterDesignLayout->addWidget(TransmissionZerosPanel, layout_row, 0, 1, 3);
+  connect(TransmissionZerosPanel, &TransmissionZerosWidget::zerosChanged, this,
+          &FilterDesignTool::UpdateDesignParameters);
 
   //************** Synthesis warning (Chebyshev II) ****************
   layout_row++;
@@ -359,9 +349,7 @@ FilterDesignTool::~FilterDesignTool() {
   delete BW_ScaleCombobox;
   delete EllipticTypeCombo;
   delete SynthesisWarningLabel;
-  delete TransmissionZerosLabel;
-  delete TransmissionZerosButton;
-  delete TransmissionZerosSummary;
+  delete TransmissionZerosPanel;
   delete FCSpinbox;
   delete BWSpinbox;
   delete RippleSpinbox;
@@ -395,53 +383,19 @@ LadderNet::FilterClass FilterDesignTool::ladderClass(FilterClass c) {
   }
 }
 
-// Default transmission zeros: up to two zeros, placed at 1.5 and 2.5 times the
-// passband edge (in terms of the lowpass prototype). These always give a valid
-// design for all the supported orders and ripples
-QVector<double> FilterDesignTool::defaultTransmissionZeros() const {
-  QVector<double> zeros;
-  const int maxZeros = (Filter_SP.order > 0) ? (Filter_SP.order - 1) / 2 : 0;
-  const double prototypeZeros[] = {1.5, 2.5};
-  for (int i = 0; i < 2 && i < maxZeros; i++) {
-    zeros.append(LadderNet::prototypeToFrequency(
-        ladderClass(Filter_SP.FilterType), prototypeZeros[i], Filter_SP.fc,
-        Filter_SP.bw));
-  }
-  return zeros;
-}
-
-// Shows/hides the transmission zero controls and keeps the zeros up to date
+// Shows/hides the transmission zeros table and passes the current
+// specifications to it
 void FilterDesignTool::updateTransmissionZeros() {
-  const bool isGeneralized = (Filter_SP.FilterResponse == GeneralizedChebyshev) &&
-                             (FilterImplementationCombo->currentIndex() ==
-                              LC_LADDER);
-  TransmissionZerosLabel->setVisible(isGeneralized);
-  TransmissionZerosButton->setVisible(isGeneralized);
-  TransmissionZerosSummary->setVisible(isGeneralized);
+  const bool isGeneralized =
+      (Filter_SP.FilterResponse == GeneralizedChebyshev) &&
+      (FilterImplementationCombo->currentIndex() == LC_LADDER);
+  TransmissionZerosPanel->setVisible(isGeneralized);
   if (!isGeneralized) {
     return;
   }
-
-  // The zeros set for a filter class make no sense for another one
-  if (TransmissionZerosClass != static_cast<int>(Filter_SP.FilterType)) {
-    TransmissionZerosClass = static_cast<int>(Filter_SP.FilterType);
-    TransmissionZerosEdited = false;
-  }
-
-  // Until the user edits the zeros, they follow the frequency specifications
-  if (!TransmissionZerosEdited) {
-    TransmissionZerosHz = defaultTransmissionZeros();
-  }
-
-  QStringList text;
-  for (double fz : TransmissionZerosHz) {
-    text.append(num2str(fz, Frequency));
-  }
-  if (text.isEmpty()) {
-    TransmissionZerosSummary->setText("No finite zeros (classical Chebyshev)");
-  } else {
-    TransmissionZerosSummary->setText("Zeros at " + text.join(", "));
-  }
+  TransmissionZerosPanel->setContext(ladderClass(Filter_SP.FilterType),
+                                     Filter_SP.fc, Filter_SP.bw,
+                                     static_cast<int>(Filter_SP.order));
 }
 
 // Elliptic and Chebyshev II filters share the same ladder builder
@@ -846,8 +800,11 @@ void FilterDesignTool::UpdateDesignParameters() {
   // Generalized Chebyshev: transmission zeros
   updateTransmissionZeros();
   Filter_SP.TransmissionZeros.clear();
-  for (double fz : TransmissionZerosHz) {
-    Filter_SP.TransmissionZeros.push_back(fz);
+  if (!TransmissionZerosPanel->isHidden()) {
+    const QVector<double> zeros = TransmissionZerosPanel->zeros();
+    for (double fz : zeros) {
+      Filter_SP.TransmissionZeros.push_back(fz);
+    }
   }
   ////////////////////////////////////////////////////////////////////////////
 
