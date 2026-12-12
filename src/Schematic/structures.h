@@ -93,7 +93,8 @@ enum ResponseType {
   Bessel,
   LinearPhaseEqError,
   Gegenbauer,
-  ChebyshevII ///< Inverse Chebyshev: maximally flat passband, equiripple stopband
+  ChebyshevII, ///< Inverse Chebyshev: maximally flat passband, equiripple stopband
+  GeneralizedChebyshev ///< Equiripple passband with prescribed transmission zeros
 };
 
 ///
@@ -205,6 +206,7 @@ struct FilterSpecifications {
   double ZL;                                     ///< Load impedance (Ohm)
   double as;                                     ///< Stopband attenuation (dB)
   QString EllipticType;                          ///< Type of elliptic filter
+  std::vector<double> TransmissionZeros;         ///< Finite transmission zeros (Hz). Generalized Chebyshev only
   bool UseZverevTables;                          ///< Use Zverev tables flag
   double minZ;                                   ///< Min synthesizable impedance (Ohm)
   double maxZ;                                   ///< Max synthesizable impedance (Ohm)

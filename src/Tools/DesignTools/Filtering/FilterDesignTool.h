@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QVector>
 #include <QWidget>
 
 #include "Schematic/Network.h"
@@ -29,6 +30,7 @@
 #include "CoupledLineBandpassFilter.h"
 #include "./DirectCoupledFilters/DirectCoupledFilters.h"
 #include "EllipticFilter.h"
+#include "GeneralizedChebyshevFilter.h"
 #include "EndCoupled.h"
 #include "QuarterWaveFilters.h"
 #include "SteppedImpedanceFilter.h"
@@ -129,6 +131,12 @@ private:
   QComboBox* EllipticTypeCombo;                  ///< Elliptic filter variant selector
   QLabel* EllipticTypeLabel;                ///< Elliptic type label
   QLabel* SynthesisWarningLabel;            ///< Shown when a design can't be realised
+  QLabel* TransmissionZerosLabel;           ///< Generalized Chebyshev: zeros row label
+  QPushButton* TransmissionZerosButton;     ///< Generalized Chebyshev: opens the zeros dialog
+  QLabel* TransmissionZerosSummary;         ///< Generalized Chebyshev: zeros summary
+  QVector<double> TransmissionZerosHz;      ///< Finite transmission zeros (Hz)
+  bool TransmissionZerosEdited = false;     ///< The user has edited the zeros
+  int TransmissionZerosClass = -1;          ///< Filter class the zeros were set for
   QStringList DefaultFilterResponses;       ///< Available response types
   /// @}
 
@@ -203,6 +211,18 @@ private:
   /// @brief Populates response type combo box
   /// @return List of available filter responses
   QStringList setItemsResponseTypeCombo();
+
+  /// @brief Converts the filter class to the one used by the ladder netlist module
+  static LadderNet::FilterClass ladderClass(FilterClass c);
+
+  /// @brief Default transmission zeros of the generalized Chebyshev filter
+  QVector<double> defaultTransmissionZeros() const;
+
+  /// @brief Refreshes the visibility, the value and the summary of the zeros
+  void updateTransmissionZeros();
+
+  /// @brief Opens the dialog to edit the transmission zeros
+  void openTransmissionZerosDialog();
 
   /// @brief Tells whether the selected response uses the elliptic ladder builder
   /// @return true for Elliptic and Chebyshev II
