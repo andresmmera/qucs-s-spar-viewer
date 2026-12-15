@@ -209,8 +209,11 @@ public:
         }
       }
       TwoTerm t = place(n.kids[i], a0 + U / 2, childLine, sgn);
+      // A wire is drawn as a vertical segment at the x of its first end,
+      // followed by a horizontal segment. The nodes are the first end of both
+      // wires, so that the elbows are at the nodes and the group is symmetric
       wire({A.id, 0}, t.a);
-      wire(t.b, {B.id, 0});
+      wire({B.id, 0}, t.b);
       prev = d;
     }
     return {{A.id, 0}, {B.id, 0}};
