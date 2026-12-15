@@ -29,7 +29,7 @@ public:
        int port_num_dest);
 
   /// @brief Default constructor
-  Wire(): arrowSize(10) {
+  Wire() {
     setAcceptedMouseButtons(Qt::NoButton);
   }
 
@@ -60,8 +60,12 @@ public:
 
   /// @brief Paint wire on scene
   void paintWire(){
-    source->addWire(this);
-    dest->addWire(this);
+    if (source) {
+      source->addWire(this);
+    }
+    if (dest) {
+      dest->addWire(this);
+    }
     adjust();
   }
 
@@ -96,13 +100,14 @@ protected:
              QWidget* widget);
 
 private:
-  Symbol *source, *dest;       ///< Source and destination symbols
-  QColor WireColor;            ///< Wire display color
+  Symbol *source = nullptr;    ///< Source symbol
+  Symbol *dest = nullptr;      ///< Destination symbol
+  QColor WireColor = Qt::black; ///< Wire display color
   QPointF sourcePoint;         ///< Source endpoint in local coordinates
   QPointF destPoint;           ///< Destination endpoint in local coordinates
-  qreal arrowSize;             ///< Arrow size for directional indicators
-  int port_num_source;         ///< Source port number
-  int port_num_dest;           ///< Destination port number
+  qreal arrowSize = 10;        ///< Arrow size for directional indicators
+  int port_num_source = 0;     ///< Source port number
+  int port_num_dest = 0;       ///< Destination port number
 };
 
 #endif

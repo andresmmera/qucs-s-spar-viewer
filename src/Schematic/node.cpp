@@ -52,7 +52,6 @@ QVariant Node::itemChange(GraphicsItemChange change, const QVariant &value) {
     foreach (Wire *Wire, WireList) {
       Wire->adjust();
     }
-    graph->itemMoved();
     break;
   default:
     break;

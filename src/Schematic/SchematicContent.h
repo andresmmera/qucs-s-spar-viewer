@@ -117,8 +117,28 @@ class SchematicContent {
         void appendNode(struct NodeInfo N){ Nodes.append(N); }
 
         /// @brief Add text annotation
-        /// @param text Text item
-        void appendText(QGraphicsTextItem* text) {Texts.append(text);}
+        /// @param TI Text information
+        void appendText(const TextInfo& TI) {
+          TextInfo T = TI;
+          if (T.ID.isEmpty()) {
+            T.ID = QString("TXT%1").arg(Texts.size() + 1);
+          }
+          Texts.append(T);
+        }
+
+        /// @brief Add text annotation from a text item
+        /// @details The text, color, font and position are copied and the
+        /// item is deleted. The schematic only stores plain data: the
+        /// graphics items belong to the widget that displays the schematic.
+        /// @param text Text item. The schematic takes the ownership
+        void appendText(QGraphicsTextItem* text) {
+          if (!text) {
+            return;
+          }
+          appendText(TextInfo(QString(), text->toPlainText(), text->font(),
+                              text->defaultTextColor(), text->pos()));
+          delete text;
+        }
         /// @}
 
         /// @name Impedance accessors
@@ -167,8 +187,8 @@ class SchematicContent {
         void setNodes(QList<NodeInfo> N) { Nodes = N; }
 
         /// @brief Get text list
-        /// @return List of text items
-        QList<QGraphicsTextItem*> getTexts() { return Texts; }
+        /// @return List of text annotations
+        QList<TextInfo> getTexts() const { return Texts; }
 
         /// @brief Get count of specific component type
         /// @param Comp Component type
@@ -180,7 +200,7 @@ class SchematicContent {
         unsigned int NumberWires;                   ///< Total wire count
 
     private:
-        QList<QGraphicsTextItem*> Texts;       ///< Text annotations
+        QList<TextInfo> Texts;                 ///< Text annotations
         QString Description;                   ///< Schematic description
         QString netlist;                       ///< Generated netlist
 };

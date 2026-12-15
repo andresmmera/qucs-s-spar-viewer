@@ -7,7 +7,20 @@
 
 #include "graphwidget.h"
 
-GraphWidget::GraphWidget(QWidget *parent) : QGraphicsView(parent), timerId(0) {
+#include <QContextMenuEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHash>
+#include <QImage>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPageSize>
+#include <QPdfWriter>
+#ifdef HAVE_QT_SVG
+#include <QSvgGenerator>
+#endif
+
+GraphWidget::GraphWidget(QWidget *parent) : QGraphicsView(parent) {
   QGraphicsScene *scene = new QGraphicsScene(this);
   scene->setItemIndexMethod(QGraphicsScene::NoIndex);
   setScene(scene);
@@ -17,17 +30,6 @@ GraphWidget::GraphWidget(QWidget *parent) : QGraphicsView(parent), timerId(0) {
   setTransformationAnchor(AnchorUnderMouse);
   setDragMode(QGraphicsView::ScrollHandDrag);
   setWindowTitle(tr("Schematic"));
-}
-
-void GraphWidget::timerEvent(QTimerEvent *event) {
-  Q_UNUSED(event);
-
-  QList<Symbol *> nodes;
-  foreach (QGraphicsItem *item, scene()->items()) {
-    if (Symbol *node = qgraphicsitem_cast<Symbol *>(item)) {
-      nodes << node;
-    }
-  }
 }
 
 void GraphWidget::scaleView(qreal scaleFactor) {
@@ -51,18 +53,14 @@ void GraphWidget::shuffle() {
   }
 }
 
-void GraphWidget::setComponents(QList<ComponentInfo> cmps) {
-  this->Components.clear();
+void GraphWidget::setComponents(const QList<ComponentInfo> &cmps) {
   for (int i = 0; i < cmps.length(); i++) {
-    struct ComponentInfo CI = cmps.at(i);
+    const ComponentInfo &CI = cmps.at(i);
     Component *comp = new Component(this, CI);
     Components.push_back(comp);
     scene()->addItem(comp);
     connect(comp, &Component::DoubleClicked, this,
             &GraphWidget::ComponentSelectionHandler);
-
-    //  qDebug() << "Component added to the scene: " << CI.ID << " at (" <<
-    //  CI.Coordinates.at(0) << ", " << CI.Coordinates.at(1) << ")";
   }
 }
 
@@ -76,115 +74,238 @@ void GraphWidget::ModifyComponent(ComponentInfo CI) {
 }
 
 void GraphWidget::setWires(const QList<WireInfo> &wrs) {
-  // Remove any previously stored wires
-  Wires.clear();
-
-  /*
-   * Helper lambda:
-   * Searches a container of Node* or Component* for an element
-   * whose ID matches the given string.
-   *    * @return index of the element if found, -1 otherwise
-   */
-  auto findIndexById = [](const auto &container, const QString &id) -> int {
-    for (std::size_t i = 0; i < container.size(); ++i) {
-      if (container.at(i)->getID() == id)
-        return i;
+  // The wires refer to their endpoints (components or nodes) by ID. All the
+  // IDs are looked up in a single table, so there is no need to infer the kind
+  // of endpoint from the name
+  QHash<QString, Symbol *> symbols;
+  for (Node *n : Nodes) {
+    symbols.insert(n->getID(), n);
+  }
+  for (Component *c : Components) {
+    if (symbols.contains(c->getID())) {
+      qWarning() << "Duplicated ID in the schematic:" << c->getID();
     }
-    return -1;
-  };
+    symbols.insert(c->getID(), c);
+  }
 
-  // Iterate over all wire descriptions
   for (const WireInfo &info : wrs) {
-
-    // Determine whether each endpoint refers to a Node or a Component
-    // Convention: IDs starting with 'N' represent Nodes
-    const bool originIsNode = info.OriginID.startsWith('N');
-    const bool destIsNode = info.DestinationID.startsWith('N');
-
-    // Locate origin index in the appropriate container
-    const int originIndex = originIsNode
-                                ? findIndexById(Nodes, info.OriginID)
-                                : findIndexById(Components, info.OriginID);
-
-    // Locate destination index in the appropriate container
-    const int destIndex = destIsNode
-                              ? findIndexById(Nodes, info.DestinationID)
-                              : findIndexById(Components, info.DestinationID);
+    Symbol *origin = symbols.value(info.OriginID, nullptr);
+    Symbol *destination = symbols.value(info.DestinationID, nullptr);
 
     // If either endpoint cannot be resolved, skip this wire
-    // and avoid using invalid indices
-    if (originIndex < 0 || destIndex < 0) {
+    if (!origin || !destination) {
       qWarning() << "Wire skipped: invalid endpoint"
                  << "origin =" << info.OriginID
                  << "destination =" << info.DestinationID;
       continue;
     }
 
-    // Create and configure the wire graphics item
     Wire *w = new Wire();
     w->setColor(info.WireColor);
+    w->setSource(origin, info.PortOrigin);
+    w->setDestination(destination, info.PortDestination);
 
-    // Set the wire source endpoint (node or component)
-    if (originIsNode) {
-      w->setSource(Nodes.at(originIndex), info.PortOrigin);
-    } else {
-      w->setSource(Components.at(originIndex), info.PortOrigin);
-    }
-
-    // Set the wire destination endpoint (node or component)
-    if (destIsNode) {
-      w->setDestination(Nodes.at(destIndex), info.PortDestination);
-    } else {
-      w->setDestination(Components.at(destIndex), info.PortDestination);
-    }
-
-    // Store and display the wire
     Wires.push_back(w);
     scene()->addItem(w);
-
-    // Paint
     w->paintWire();
   }
 }
 
-void GraphWidget::setNodes(QList<NodeInfo> nds) {
-  this->Nodes.clear();
+void GraphWidget::setNodes(const QList<NodeInfo> &nds) {
   for (int i = 0; i < nds.length(); i++) {
-    struct NodeInfo NI = nds.at(i);
-    Node *nd = new Node(this, NI);
+    Node *nd = new Node(this, nds.at(i));
     Nodes.push_back(nd);
     scene()->addItem(nd);
-    //  qDebug() << "Node added to the scene: " << NI.ID;
+  }
+}
+
+void GraphWidget::setTexts(const QList<TextInfo> &texts) {
+  // The widget creates its own items, instead of sharing pointers with the
+  // schematic content. Otherwise, displaying the same content twice would use
+  // items deleted by clear()
+  for (const TextInfo &TI : texts) {
+    QGraphicsTextItem *item = new QGraphicsTextItem(TI.text);
+    item->setDefaultTextColor(TI.color);
+    item->setFont(TI.font);
+    item->setPos(TI.position);
+    Texts.push_back(item);
+    scene()->addItem(item);
   }
 }
 
 void GraphWidget::setSchematic(SchematicContent SchContent) {
-  this->setNodes(SchContent.getNodes());
-  this->setComponents(SchContent.getComponents());
-  this->setWires(SchContent.getWires());
-  this->setTexts(SchContent.getTexts());
+  clear(); // Never mix the new content with the previous one
+  setNodes(SchContent.getNodes());
+  setComponents(SchContent.getComponents());
+  setWires(SchContent.getWires());
+  setTexts(SchContent.getTexts());
 }
 
 void GraphWidget::clear() {
-  while (!Components.empty()) {
-    delete Components.front(), Components.pop_front(); // Remove components
+  // The wires go first, since they point to the components and the nodes
+  for (Wire *w : Wires) {
+    delete w;
   }
-  while (!Nodes.empty()) {
-    delete Nodes.front(), Nodes.pop_front(); // Remove nodes
+  Wires.clear();
+  for (Component *c : Components) {
+    delete c;
   }
-  while (!Wires.empty()) {
-    delete Wires.front(), Wires.pop_front(); // Remove wires
+  Components.clear();
+  for (Node *n : Nodes) {
+    delete n;
   }
-  while (!Texts.empty()) {
-    delete Texts.front(), Texts.pop_front(); // Remove texts
+  Nodes.clear();
+  for (QGraphicsTextItem *t : Texts) {
+    delete t;
+  }
+  Texts.clear();
+}
+
+//*****************************************************************************
+//  Export
+//*****************************************************************************
+QRectF GraphWidget::exportRect() const {
+  return scene()->itemsBoundingRect().adjusted(-10, -10, 10, 10);
+}
+
+// The items use device coordinate caches, which are raster images. They are
+// disabled while rendering to keep the vector output (SVG, PDF) as vector
+void GraphWidget::renderScene(QPainter *painter, const QRectF &target,
+                              const QRectF &source) {
+  QList<QPair<QGraphicsItem *, QGraphicsItem::CacheMode>> modes;
+  for (QGraphicsItem *item : scene()->items()) {
+    modes.append({item, item->cacheMode()});
+    item->setCacheMode(QGraphicsItem::NoCache);
+  }
+
+  painter->setRenderHint(QPainter::Antialiasing);
+  painter->setRenderHint(QPainter::TextAntialiasing);
+  scene()->render(painter, target, source);
+
+  for (const auto &m : modes) {
+    m.first->setCacheMode(m.second);
   }
 }
 
-void GraphWidget::setTexts(QList<QGraphicsTextItem *> texts) {
-  this->Texts.clear();
-  for (int i = 0; i < texts.length(); i++) {
-    QGraphicsTextItem *TI = texts.at(i);
-    Texts.push_back(TI);
-    scene()->addItem(TI);
+bool GraphWidget::exportSVG(const QString &path) {
+#ifdef HAVE_QT_SVG
+  const QRectF src = exportRect();
+  if (src.isEmpty()) {
+    return false;
   }
+
+  QSvgGenerator svg;
+  svg.setFileName(path);
+  svg.setSize(src.size().toSize());
+  svg.setViewBox(QRectF(QPointF(0, 0), src.size()));
+  svg.setTitle(tr("Schematic"));
+
+  QPainter painter;
+  if (!painter.begin(&svg)) {
+    return false;
+  }
+  renderScene(&painter, QRectF(QPointF(0, 0), src.size()), src);
+  painter.end();
+  return true;
+#else
+  Q_UNUSED(path);
+  return false;
+#endif
+}
+
+bool GraphWidget::exportPNG(const QString &path, qreal scale) {
+  const QRectF src = exportRect();
+  if (src.isEmpty() || scale <= 0) {
+    return false;
+  }
+
+  QImage image((src.size() * scale).toSize(), QImage::Format_ARGB32);
+  image.fill(Qt::white);
+
+  QPainter painter;
+  if (!painter.begin(&image)) {
+    return false;
+  }
+  renderScene(&painter, QRectF(QPointF(0, 0), QSizeF(image.size())), src);
+  painter.end();
+  return image.save(path, "PNG");
+}
+
+bool GraphWidget::exportPDF(const QString &path) {
+  const QRectF src = exportRect();
+  if (src.isEmpty()) {
+    return false;
+  }
+
+  QPdfWriter pdf(path);
+  // One scene unit is one point. The page has the size of the schematic
+  pdf.setPageSize(
+      QPageSize(src.size(), QPageSize::Point, QString(), QPageSize::ExactMatch));
+  pdf.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Point);
+
+  QPainter painter;
+  if (!painter.begin(&pdf)) {
+    return false;
+  }
+  renderScene(&painter, QRectF(0, 0, pdf.width(), pdf.height()), src);
+  painter.end();
+  return true;
+}
+
+void GraphWidget::exportWithDialog(const QString &format) {
+  QString filter;
+  if (format == "svg") {
+    filter = tr("SVG image (*.svg)");
+  } else if (format == "png") {
+    filter = tr("PNG image (*.png)");
+  } else {
+    filter = tr("PDF document (*.pdf)");
+  }
+
+  QString path = QFileDialog::getSaveFileName(
+      this, tr("Export schematic"), "schematic." + format, filter);
+  if (path.isEmpty()) {
+    return; // Cancelled
+  }
+  if (QFileInfo(path).suffix().isEmpty()) {
+    path += "." + format;
+  }
+
+  bool ok;
+  if (format == "svg") {
+    ok = exportSVG(path);
+  } else if (format == "png") {
+    ok = exportPNG(path);
+  } else {
+    ok = exportPDF(path);
+  }
+
+  if (!ok) {
+    QMessageBox::warning(this, tr("Export schematic"),
+                         tr("The schematic could not be exported to %1").arg(path));
+  }
+}
+
+void GraphWidget::contextMenuEvent(QContextMenuEvent *event) {
+  QMenu menu(this);
+  const bool hasContent = !isEmpty();
+
+#ifdef HAVE_QT_SVG
+  QAction *svgAction = menu.addAction(tr("Export as SVG..."));
+  svgAction->setEnabled(hasContent);
+  connect(svgAction, &QAction::triggered, this,
+          [this]() { exportWithDialog("svg"); });
+#endif
+
+  QAction *pngAction = menu.addAction(tr("Export as PNG..."));
+  pngAction->setEnabled(hasContent);
+  connect(pngAction, &QAction::triggered, this,
+          [this]() { exportWithDialog("png"); });
+
+  QAction *pdfAction = menu.addAction(tr("Export as PDF..."));
+  pdfAction->setEnabled(hasContent);
+  connect(pdfAction, &QAction::triggered, this,
+          [this]() { exportWithDialog("pdf"); });
+
+  menu.exec(event->globalPos());
 }

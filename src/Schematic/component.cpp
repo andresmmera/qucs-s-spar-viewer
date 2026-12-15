@@ -89,12 +89,14 @@ QPainterPath Component::shape() const {
   QPainterPath path;
   switch (CompType) {
   case Capacitor:
+  case Inductor:
   case OpenStub:
   case ShortStub:
   case TransmissionLine:
   case MicrostripLine:
   case MicrostripOpen:
   case MicrostripVia:
+  case MicrostripStep:
   case MicrostripCoupledLines:
   case Resistor:
   case ComplexImpedance:
@@ -199,7 +201,6 @@ QVariant Component::itemChange(GraphicsItemChange change,
     foreach (Wire *Wire, WireList) {
       Wire->adjust();
     }
-    graph->itemMoved();
     break;
   default:
     break;
@@ -321,20 +322,16 @@ QPoint Component::getPortLocation(int port_number) {
   return P;
 }
 
-void Component::RotatePoint(QPoint &P) {
-  double r = (M_PI / 180) * Rotation;
-  double x_rotated = P.x() * cos(r) - P.y() * sin(r);
-  double y_rotated = P.x() * sin(r) + P.y() * cos(r);
-  P.setX(x_rotated);
-  P.setY(y_rotated);
-}
+void Component::RotatePoint(QPoint &P) { RotatePoint(P, Rotation); }
 
+// The result must be rounded, not truncated: the trigonometric functions return
+// values such as 24.999999999999996, which would be truncated to 24
 void Component::RotatePoint(QPoint &P, double angle) {
   double r = (M_PI / 180) * angle;
   double x_rotated = P.x() * cos(r) - P.y() * sin(r);
   double y_rotated = P.x() * sin(r) + P.y() * cos(r);
-  P.setX(x_rotated);
-  P.setY(y_rotated);
+  P.setX(qRound(x_rotated));
+  P.setY(qRound(y_rotated));
 }
 
 double ComponentInfo::getVal(const QString &property) {
