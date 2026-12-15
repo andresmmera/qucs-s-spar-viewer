@@ -164,6 +164,14 @@ void GraphWidget::clear() {
 //*****************************************************************************
 //  Export
 //*****************************************************************************
+// Resolution (dpi) at which the scene is laid out on the screen. Fonts are
+// defined in points, so the export devices must use the same resolution to
+// get the text size that is shown on the screen
+int GraphWidget::screenDpi() const {
+  const int dpi = logicalDpiX();
+  return (dpi > 0) ? dpi : 96;
+}
+
 QRectF GraphWidget::exportRect() const {
   return scene()->itemsBoundingRect().adjusted(-10, -10, 10, 10);
 }
@@ -198,6 +206,7 @@ bool GraphWidget::exportSVG(const QString &path) {
   svg.setFileName(path);
   svg.setSize(src.size().toSize());
   svg.setViewBox(QRectF(QPointF(0, 0), src.size()));
+  svg.setResolution(screenDpi()); // The default is 90 dpi
   svg.setTitle(tr("Schematic"));
 
   QPainter painter;
@@ -237,10 +246,16 @@ bool GraphWidget::exportPDF(const QString &path) {
     return false;
   }
 
+  // QPdfWriter works at 1200 dpi by default. Fonts are sized in points, so at
+  // that resolution the text would be (1200/screen dpi) times larger than on
+  // the screen. The writer uses the screen resolution instead, and the page is
+  // sized so that one scene unit is one device pixel (scale 1:1)
+  const int dpi = screenDpi();
   QPdfWriter pdf(path);
-  // One scene unit is one point. The page has the size of the schematic
+  pdf.setResolution(dpi);
+  const QSizeF pageSize(src.width() * 72.0 / dpi, src.height() * 72.0 / dpi);
   pdf.setPageSize(
-      QPageSize(src.size(), QPageSize::Point, QString(), QPageSize::ExactMatch));
+      QPageSize(pageSize, QPageSize::Point, QString(), QPageSize::ExactMatch));
   pdf.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Point);
 
   QPainter painter;

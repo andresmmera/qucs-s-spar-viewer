@@ -118,6 +118,9 @@ private:
   /// @param texts List of text information
   void setTexts(const QList<TextInfo>&);
 
+  /// @brief Resolution (dpi) at which the scene is displayed on the screen
+  int screenDpi() const;
+
   /// @brief Area of the scene to be exported
   QRectF exportRect() const;
 
