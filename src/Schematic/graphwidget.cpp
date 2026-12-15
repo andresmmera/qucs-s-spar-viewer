@@ -7,13 +7,10 @@
 
 #include "graphwidget.h"
 
-#include <QContextMenuEvent>
-#include <QFileDialog>
-#include <QFileInfo>
+#include <QBuffer>
+#include <QFile>
 #include <QHash>
 #include <QImage>
-#include <QMenu>
-#include <QMessageBox>
 #include <QPageSize>
 #include <QPdfWriter>
 #ifdef HAVE_QT_SVG
@@ -195,15 +192,21 @@ void GraphWidget::renderScene(QPainter *painter, const QRectF &target,
   }
 }
 
-bool GraphWidget::exportSVG(const QString &path) {
+QByteArray GraphWidget::renderSVG() {
 #ifdef HAVE_QT_SVG
   const QRectF src = exportRect();
   if (src.isEmpty()) {
-    return false;
+    return QByteArray();
+  }
+
+  QByteArray bytes;
+  QBuffer buffer(&bytes);
+  if (!buffer.open(QIODevice::WriteOnly)) {
+    return QByteArray();
   }
 
   QSvgGenerator svg;
-  svg.setFileName(path);
+  svg.setOutputDevice(&buffer);
   svg.setSize(src.size().toSize());
   svg.setViewBox(QRectF(QPointF(0, 0), src.size()));
   svg.setResolution(screenDpi()); // The default is 90 dpi
@@ -211,21 +214,21 @@ bool GraphWidget::exportSVG(const QString &path) {
 
   QPainter painter;
   if (!painter.begin(&svg)) {
-    return false;
+    return QByteArray();
   }
   renderScene(&painter, QRectF(QPointF(0, 0), src.size()), src);
   painter.end();
-  return true;
+  buffer.close();
+  return bytes;
 #else
-  Q_UNUSED(path);
-  return false;
+  return QByteArray();
 #endif
 }
 
-bool GraphWidget::exportPNG(const QString &path, qreal scale) {
+QImage GraphWidget::renderImage(qreal scale) {
   const QRectF src = exportRect();
   if (src.isEmpty() || scale <= 0) {
-    return false;
+    return QImage();
   }
 
   QImage image((src.size() * scale).toSize(), QImage::Format_ARGB32);
@@ -233,11 +236,31 @@ bool GraphWidget::exportPNG(const QString &path, qreal scale) {
 
   QPainter painter;
   if (!painter.begin(&image)) {
-    return false;
+    return QImage();
   }
   renderScene(&painter, QRectF(QPointF(0, 0), QSizeF(image.size())), src);
   painter.end();
-  return image.save(path, "PNG");
+  return image;
+}
+
+bool GraphWidget::exportSVG(const QString &path) {
+  const QByteArray data = renderSVG();
+  if (data.isEmpty()) {
+    return false;
+  }
+
+  QFile file(path);
+  if (!file.open(QIODevice::WriteOnly)) {
+    return false;
+  }
+  const bool ok = (file.write(data) == data.size());
+  file.close();
+  return ok;
+}
+
+bool GraphWidget::exportPNG(const QString &path, qreal scale) {
+  const QImage image = renderImage(scale);
+  return !image.isNull() && image.save(path, "PNG");
 }
 
 bool GraphWidget::exportPDF(const QString &path) {
@@ -265,62 +288,4 @@ bool GraphWidget::exportPDF(const QString &path) {
   renderScene(&painter, QRectF(0, 0, pdf.width(), pdf.height()), src);
   painter.end();
   return true;
-}
-
-void GraphWidget::exportWithDialog(const QString &format) {
-  QString filter;
-  if (format == "svg") {
-    filter = tr("SVG image (*.svg)");
-  } else if (format == "png") {
-    filter = tr("PNG image (*.png)");
-  } else {
-    filter = tr("PDF document (*.pdf)");
-  }
-
-  QString path = QFileDialog::getSaveFileName(
-      this, tr("Export schematic"), "schematic." + format, filter);
-  if (path.isEmpty()) {
-    return; // Cancelled
-  }
-  if (QFileInfo(path).suffix().isEmpty()) {
-    path += "." + format;
-  }
-
-  bool ok;
-  if (format == "svg") {
-    ok = exportSVG(path);
-  } else if (format == "png") {
-    ok = exportPNG(path);
-  } else {
-    ok = exportPDF(path);
-  }
-
-  if (!ok) {
-    QMessageBox::warning(this, tr("Export schematic"),
-                         tr("The schematic could not be exported to %1").arg(path));
-  }
-}
-
-void GraphWidget::contextMenuEvent(QContextMenuEvent *event) {
-  QMenu menu(this);
-  const bool hasContent = !isEmpty();
-
-#ifdef HAVE_QT_SVG
-  QAction *svgAction = menu.addAction(tr("Export as SVG..."));
-  svgAction->setEnabled(hasContent);
-  connect(svgAction, &QAction::triggered, this,
-          [this]() { exportWithDialog("svg"); });
-#endif
-
-  QAction *pngAction = menu.addAction(tr("Export as PNG..."));
-  pngAction->setEnabled(hasContent);
-  connect(pngAction, &QAction::triggered, this,
-          [this]() { exportWithDialog("png"); });
-
-  QAction *pdfAction = menu.addAction(tr("Export as PDF..."));
-  pdfAction->setEnabled(hasContent);
-  connect(pdfAction, &QAction::triggered, this,
-          [this]() { exportWithDialog("pdf"); });
-
-  menu.exec(event->globalPos());
 }

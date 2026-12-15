@@ -6,6 +6,10 @@
 /// @license GPL-3.0-or-later
 
 #include "qucs-s-spar-viewer.h"
+
+#include <QClipboard>
+#include <QImage>
+#include <QMimeData>
 void Qucs_S_SPAR_Viewer::setToolsDock() {
   // Tools dock
   dockTools = new QDockWidget("Circuit Synthesis", this);
@@ -54,6 +58,12 @@ void Qucs_S_SPAR_Viewer::setToolsDock() {
   ComboExportSchematic->addItem("Qucs-S: Qucsator-RF");
   ComboExportSchematic->addItem("Qucs-S: NGSpice");
   ComboExportSchematic->addItem("Qucs-S: Xyce");
+  // Images of the schematic
+  ComboExportSchematic->addItem("PDF");
+#ifdef HAVE_QT_SVG
+  ComboExportSchematic->addItem("SVG");
+#endif
+  ComboExportSchematic->addItem("PNG");
 
   QLabel *exportArrowLabel = new QLabel("→");
   exportArrowLabel->setStyleSheet(
@@ -128,6 +138,27 @@ void Qucs_S_SPAR_Viewer::setToolsDock() {
 
   connect(ButtonExportSchematic, &QPushButton::clicked, this,
           [this]() { exportSchematic(); });
+
+  // A PDF can only be exported to a file: the method is forced and the combo is
+  // disabled. The previous selection is restored for the other formats
+  connect(ComboExportSchematic, &QComboBox::currentTextChanged, this,
+          [this](const QString &format) {
+            if (format == "PDF") {
+              if (ComboExportOutputMethod->isEnabled()) {
+                ComboExportOutputMethod->setProperty(
+                    "userMethod", ComboExportOutputMethod->currentIndex());
+              }
+              ComboExportOutputMethod->setCurrentText("File");
+              ComboExportOutputMethod->setEnabled(false);
+              ComboExportOutputMethod->setToolTip(
+                  "A PDF can only be exported to a file");
+            } else if (!ComboExportOutputMethod->isEnabled()) {
+              ComboExportOutputMethod->setEnabled(true);
+              ComboExportOutputMethod->setCurrentIndex(
+                  ComboExportOutputMethod->property("userMethod").toInt());
+              ComboExportOutputMethod->setToolTip(QString());
+            }
+          });
 
   // Update simulation and schematic when the user clicks on another tab
   connect(toolsTabWidget, &QTabWidget::currentChanged, this,
@@ -329,8 +360,96 @@ void Qucs_S_SPAR_Viewer::cleanToolsDatasets(const QString &excludeDataset) {
     Tools_Datasets = QStringList{excludeDataset};
   }
 }
-// Manage the schematic exportExport schematic
+// Exports the picture of the schematic (PDF, SVG or PNG)
+void Qucs_S_SPAR_Viewer::exportSchematicImage(const QString &format) {
+  if (SchematicWidget->isEmpty()) {
+    QMessageBox::warning(this, "Export failed",
+                         "There is no schematic to export.");
+    return;
+  }
+
+  // Clipboard (PNG and SVG only; a PDF is always exported to a file)
+  if ((format != "PDF") && (ComboExportOutputMethod->currentText() ==
+                            "Clipboard")) {
+    QClipboard *clipboard = QApplication::clipboard();
+    if (format == "PNG") {
+      const QImage image = SchematicWidget->renderImage();
+      if (image.isNull()) {
+        QMessageBox::critical(this, "Export failed",
+                              "Unable to render the schematic.");
+        return;
+      }
+      clipboard->setImage(image);
+    } else { // SVG
+      const QByteArray svg = SchematicWidget->renderSVG();
+      if (svg.isEmpty()) {
+        QMessageBox::critical(this, "Export failed",
+                              "Unable to render the schematic.");
+        return;
+      }
+      // Image editors read the SVG mime type. Text editors read the text
+      QMimeData *mime = new QMimeData();
+      mime->setData("image/svg+xml", svg);
+      mime->setText(QString::fromUtf8(svg));
+      clipboard->setMimeData(mime);
+    }
+    QMessageBox::information(this, "Export success",
+                             "Schematic image copied to clipboard.");
+    return;
+  }
+
+  // File
+  const QString suffix = format.toLower();
+  QString filter;
+  if (format == "PDF") {
+    filter = "PDF document (*.pdf)";
+  } else if (format == "SVG") {
+    filter = "SVG image (*.svg)";
+  } else {
+    filter = "PNG image (*.png)";
+  }
+
+  QString fileName = QFileDialog::getSaveFileName(
+      this, "Export schematic",
+      QDir::homePath() + "/" + Circuit.Type + "." + suffix, filter);
+  if (fileName.isEmpty()) {
+    return;
+  }
+
+  // Enforce the extension if the user omits it
+  if (!fileName.endsWith("." + suffix, Qt::CaseInsensitive)) {
+    fileName += "." + suffix;
+  }
+
+  bool ok;
+  if (format == "PDF") {
+    ok = SchematicWidget->exportPDF(fileName);
+  } else if (format == "SVG") {
+    ok = SchematicWidget->exportSVG(fileName);
+  } else {
+    ok = SchematicWidget->exportPNG(fileName);
+  }
+
+  if (!ok) {
+    QMessageBox::critical(this, "Export failed",
+                          "Unable to export the schematic to:\n" + fileName);
+    return;
+  }
+  QMessageBox::information(this, "Export success",
+                           "Schematic successfully saved to:\n" + fileName);
+}
+
+// Manage the schematic export
 void Qucs_S_SPAR_Viewer::exportSchematic() {
+  // Pictures of the schematic
+  const QString imageFormat = ComboExportSchematic->currentText();
+  if ((imageFormat == "PDF") || (imageFormat == "SVG") ||
+      (imageFormat == "PNG")) {
+    exportSchematicImage(imageFormat);
+    return;
+  }
+
+  // Netlists for Qucs-S
   int formatToExport = ComboExportSchematic->currentIndex();
   QString schematicText; // Output netlist
 

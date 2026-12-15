@@ -51,6 +51,16 @@ public:
   /// @return true if there is nothing to display
   bool isEmpty() const { return scene()->items().isEmpty(); }
 
+  /// @brief Renders the schematic as an SVG document (vector)
+  /// @return SVG document. Empty if there is nothing to render or if the
+  /// application was built without Qt SVG support
+  QByteArray renderSVG();
+
+  /// @brief Renders the schematic as an image
+  /// @param scale Resolution factor with respect to the scene units
+  /// @return Image with white background. Null if there is nothing to render
+  QImage renderImage(qreal scale = 2.0);
+
   /// @brief Export the schematic as an SVG image (vector)
   /// @param path Output file
   /// @return true on success. Always false if the application was built
@@ -87,9 +97,6 @@ public slots:
 protected:
   /// @brief Handle key press events
   void keyPressEvent(QKeyEvent* /*event*/){}
-
-  /// @brief Context menu: schematic export
-  void contextMenuEvent(QContextMenuEvent* event) override;
 
   /// @brief Handle mouse wheel events
   void wheelEvent(QWheelEvent* event) {
@@ -130,10 +137,6 @@ private:
   /// @param source Area of the scene
   void renderScene(QPainter* painter, const QRectF& target,
                    const QRectF& source);
-
-  /// @brief Asks for a file name and exports the schematic
-  /// @param format "svg", "png" or "pdf"
-  void exportWithDialog(const QString& format);
 
   std::deque<Component*> Components;     ///< Component list
   std::deque<Wire*> Wires;               ///< Wire list

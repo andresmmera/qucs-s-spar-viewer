@@ -996,8 +996,12 @@ class Qucs_S_SPAR_Viewer : public QMainWindow {
     /// @brief Update substrate parameters
     void updateSubstrate();
 
-    /// @brief Export schematic (as text) to Qucs-S
+    /// @brief Export schematic (as text) to Qucs-S, or as an image (PDF, SVG, PNG)
     void exportSchematic();
+
+    /// @brief Export the picture of the schematic
+    /// @param format "PDF", "SVG" or "PNG"
+    void exportSchematicImage(const QString &format);
 
 
     // Dialog calculators
