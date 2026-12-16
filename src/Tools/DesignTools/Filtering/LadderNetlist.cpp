@@ -452,12 +452,24 @@ Circuit buildFilter(const LadderProto::Ladder &proto, const Params &P) {
       TwoTerm t = bld.place(phys, U / 2, x, +1);
       bld.wire(node, t.a);
 
+      // The Qucs-S exporter doesn't route the wires to ground. It relies on the
+      // ground symbol touching the last terminal of the branch. A component pin
+      // is 25 units from the symbol of the schematic, but a node is 20, because
+      // the symbols of Qucs-S (pins at +-30) are longer than the ones used here
+      // (pins at +-25)
+      bool endsInNode = false;
+      for (const Node &n : circ.nodes) {
+        if (n.id == t.b.id) {
+          endsInNode = true;
+        }
+      }
+
       Comp g;
       g.kind = CompKind::Ground;
       g.id = bld.newId(CompKind::Ground);
       g.rotation = 0;
       g.x = x;
-      g.y = U / 2 + d.Lg + U / 2;
+      g.y = U / 2 + d.Lg + (endsInNode ? 20 : 25);
       g.value = 0;
       circ.comps.push_back(g);
       bld.wire(t.b, {g.id, 0});

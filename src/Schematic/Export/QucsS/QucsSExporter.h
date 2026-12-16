@@ -81,6 +81,21 @@ private:
         /// @name Component export methods
         /// @{
         QString parseTerm_QucsS(ComponentInfo);
+        /// @brief Position of a pin of a two-pin lumped component (resistor,
+        /// inductor or capacitor) in the Qucs-S schematic
+        /// @details The pins are 30 units from the center of the component. Pin 0
+        /// is below the center when the rotation is 0, and the position of the
+        /// pins follows the rotation in the same way as in the schematic of the
+        /// tool (Component::getPortLocation). For example, with a rotation of
+        /// -90 degrees pin 0 is on the right, and with 90 degrees it is on the left.
+        /// @param Comp Component
+        /// @param x_pos x position of the center in the Qucs-S schematic
+        /// @param y_pos y position of the center in the Qucs-S schematic
+        /// @param pin Pin number (0 or 1)
+        /// @return Pin position in the Qucs-S schematic
+        QPoint lumpedPinPosition(const ComponentInfo &Comp, int x_pos, int y_pos,
+                                 int pin) const;
+
         QString parseResistor_QucsS(ComponentInfo);
         QString parseInductor_QucsS(ComponentInfo);
         QString parseCapacitor_QucsS(ComponentInfo);

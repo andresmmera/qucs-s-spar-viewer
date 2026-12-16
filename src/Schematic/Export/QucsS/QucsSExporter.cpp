@@ -8,6 +8,16 @@
 #include "QucsSExporter.h"
 #include <QMap>
 #include <QRegularExpression>
+#include <QtMath>
+
+QPoint QucsSExporter::lumpedPinPosition(const ComponentInfo &Comp, int x_pos,
+                                        int y_pos, int pin) const {
+  // Pin 0 is below the center and pin 1 is above it, before the rotation
+  const int offset = (pin == 0) ? 30 : -30;
+  const double r = qDegreesToRadians(Comp.Rotation);
+  return QPoint(x_pos + qRound(-offset * qSin(r)),
+                y_pos + qRound(offset * qCos(r)));
+}
 
 QucsSExporter::QucsSExporter(SchematicContent &sch)
     : schematic(sch), // store the reference
