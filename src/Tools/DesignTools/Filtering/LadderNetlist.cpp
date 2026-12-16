@@ -106,6 +106,22 @@ struct Dim {
   double Lg, Ex, mo;
 };
 
+Dim dimension(const Net &n, int sgn);
+
+// Branches of a parallel group, widest first (stable). The widest one is placed
+// on the signal line, so the wires that join the group to the rest of the
+// circuit are as short as possible
+std::vector<const Net *> orderedBranches(const Net &n) {
+  std::vector<const Net *> kids;
+  for (const Net &k : n.kids) {
+    kids.push_back(&k);
+  }
+  std::stable_sort(kids.begin(), kids.end(), [](const Net *a, const Net *b) {
+    return dimension(*a, 1).Lg > dimension(*b, 1).Lg;
+  });
+  return kids;
+}
+
 Dim dimension(const Net &n, int sgn) {
   if (n.kind == Net::Elem) {
     return {U, U, U / 2};
@@ -125,8 +141,8 @@ Dim dimension(const Net &n, int sgn) {
   // Parallel: the terminals are on the line of the first child
   std::vector<Dim> ds;
   Dim r = {0, 0, 0};
-  for (const Net &k : n.kids) {
-    Dim d = dimension(k, sgn);
+  for (const Net *k : orderedBranches(n)) {
+    Dim d = dimension(*k, sgn);
     ds.push_back(d);
     r.Lg = std::max(r.Lg, d.Lg);
     r.Ex += d.Ex;
@@ -157,8 +173,11 @@ public:
 
   // Places the network. 'a0' is the coordinate where the network starts along
   // the signal path and 'line' is the coordinate (perpendicular) of the line
-  // where the terminals are
-  TwoTerm place(const Net &n, double a0, double line, int sgn) {
+  // where the terminals are. If the network is a parallel group, 'entry' can
+  // be an existing node (placed at a0) to be used as the entry of the group,
+  // instead of creating a new one
+  TwoTerm place(const Net &n, double a0, double line, int sgn,
+                const Terminal *entry = nullptr) {
     if (n.kind == Net::Elem) {
       Comp c;
       c.kind = (n.type == 'L') ? CompKind::Inductor : CompKind::Capacitor;
@@ -190,17 +209,24 @@ public:
     // Parallel
     Dim dm = dimension(n, sgn);
     Node A, B;
-    A.id = newNodeId();
+    if (entry) {
+      A.id = entry->id; // Existing node
+    } else {
+      A.id = newNodeId();
+      xy(a0, line, A.x, A.y);
+      circ.nodes.push_back(A);
+    }
     B.id = newNodeId();
-    xy(a0, line, A.x, A.y);
     xy(a0 + dm.Lg, line, B.x, B.y);
-    circ.nodes.push_back(A);
     circ.nodes.push_back(B);
+
+    const std::vector<const Net *> branches = orderedBranches(n);
+    const double inner = dm.Lg - U; // Length of the longest branch
 
     double childLine = line;
     Dim prev = {0, 0, 0};
-    for (size_t i = 0; i < n.kids.size(); i++) {
-      Dim d = dimension(n.kids[i], sgn);
+    for (size_t i = 0; i < branches.size(); i++) {
+      Dim d = dimension(*branches[i], sgn);
       if (i > 0) {
         if (sgn > 0) {
           childLine += (prev.Ex - prev.mo) + d.mo;
@@ -208,7 +234,9 @@ public:
           childLine -= prev.mo + (d.Ex - d.mo);
         }
       }
-      TwoTerm t = place(n.kids[i], a0 + U / 2, childLine, sgn);
+      // The shorter branches are centered, so both ends look the same
+      TwoTerm t = place(*branches[i], a0 + U / 2 + (inner - d.Lg) / 2,
+                        childLine, sgn);
       // A wire is drawn as a vertical segment at the x of its first end,
       // followed by a horizontal segment. The nodes are the first end of both
       // wires, so that the elbows are at the nodes and the group is symmetric
@@ -361,8 +389,19 @@ Circuit buildFilter(const LadderProto::Ladder &proto, const Params &P) {
   T1.value = P.ZS;
   circ.comps.push_back(T1);
 
+  // Compact layout, as in the elliptic filters: the junction of a shunt branch
+  // is also the entry of the next series arm (and the exit of a parallel arm is
+  // the junction of the next shunt branch). The components are separated from
+  // the junctions by wires of G units.
+  const double G = U / 2;
+
   Terminal cur = {"T1", 0};
-  double x = 2 * U;
+  bool curIsNode = false;      // The current rail terminal is a junction
+  double curX = 10;            // Position of the current rail terminal (the
+                               // pin of T1 is 10 units from its center)
+  bool haveShunt = false;      // Position and extent of the last shunt branch
+  double lastShuntX = 0;
+  double lastShuntRight = 0;
 
   for (const Item &it : items) {
     Net phys = transform(it.net, P);
@@ -371,23 +410,47 @@ Circuit buildFilter(const LadderProto::Ladder &proto, const Params &P) {
       // upwards, to avoid the shunt branches
       Dim d = dimension(phys, -1);
       bld.horiz = true;
-      TwoTerm t = bld.place(phys, x, 0, -1);
-      bld.wire(cur, t.a);
+      const bool parallel = (phys.kind == Net::Parallel);
+
+      TwoTerm t;
+      double a0;
+      if (parallel && curIsNode) {
+        // The entry of the arm is the junction of the previous shunt branch
+        a0 = curX;
+        t = bld.place(phys, a0, 0, -1, &cur);
+      } else {
+        a0 = curX + G;
+        t = bld.place(phys, a0, 0, -1);
+        bld.wire(cur, t.a);
+      }
       cur = t.b;
-      x += d.Lg + U;
+      curIsNode = parallel; // The exit of a parallel arm is a node
+      curX = a0 + d.Lg;
     } else {
       // Shunt branch: junction on the rail and branch hanging down to ground
-      Node nd;
-      nd.id = bld.newNodeId();
-      nd.x = x;
-      nd.y = 0;
-      circ.nodes.push_back(nd);
-      bld.wire(cur, {nd.id, 0});
-
       Dim d = dimension(phys, +1);
+      double x = curIsNode ? curX : curX + G;
+      // Wide branches must not touch the previous one
+      if (haveShunt) {
+        x = std::max(x, lastShuntX + lastShuntRight + d.mo + G);
+      }
+
+      Terminal node;
+      if (curIsNode && std::fabs(x - curX) < 1e-9) {
+        node = cur; // Reuse the exit node of the previous arm
+      } else {
+        Node nd;
+        nd.id = bld.newNodeId();
+        nd.x = x;
+        nd.y = 0;
+        circ.nodes.push_back(nd);
+        node = {nd.id, 0};
+        bld.wire(cur, node);
+      }
+
       bld.horiz = false;
       TwoTerm t = bld.place(phys, U / 2, x, +1);
-      bld.wire({nd.id, 0}, t.a);
+      bld.wire(node, t.a);
 
       Comp g;
       g.kind = CompKind::Ground;
@@ -399,17 +462,21 @@ Circuit buildFilter(const LadderProto::Ladder &proto, const Params &P) {
       circ.comps.push_back(g);
       bld.wire(t.b, {g.id, 0});
 
-      cur = {nd.id, 0};
-      x += (d.Ex - d.mo) + U;
+      cur = node;
+      curIsNode = true;
+      curX = x;
+      haveShunt = true;
+      lastShuntX = x;
+      lastShuntRight = d.Ex - d.mo;
     }
   }
 
-  // Load
+  // Load. The pin of T2 is 10 units from its center
   Comp T2;
   T2.id = "T2";
   T2.kind = CompKind::Term;
   T2.rotation = 180;
-  T2.x = x + U / 2;
+  T2.x = curX + G + 10;
   T2.y = 0;
   T2.value = P.ZS;
   circ.comps.push_back(T2);
