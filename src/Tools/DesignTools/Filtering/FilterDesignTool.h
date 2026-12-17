@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QVector>
 #include <QWidget>
 
 #include "Schematic/Network.h"
@@ -29,6 +30,8 @@
 #include "CoupledLineBandpassFilter.h"
 #include "./DirectCoupledFilters/DirectCoupledFilters.h"
 #include "EllipticFilter.h"
+#include "GeneralizedChebyshevFilter.h"
+#include "TransmissionZerosWidget.h"
 #include "EndCoupled.h"
 #include "QuarterWaveFilters.h"
 #include "SteppedImpedanceFilter.h"
@@ -128,6 +131,8 @@ private:
   QLabel* StopbandAttdBLabel;               ///< Stopband attenuation unit
   QComboBox* EllipticTypeCombo;                  ///< Elliptic filter variant selector
   QLabel* EllipticTypeLabel;                ///< Elliptic type label
+  QLabel* SynthesisWarningLabel;            ///< Shown when a design can't be realised
+  TransmissionZerosWidget* TransmissionZerosPanel; ///< Generalized Chebyshev: table to add, edit and remove the transmission zeros
   QStringList DefaultFilterResponses;       ///< Available response types
   /// @}
 
@@ -202,6 +207,17 @@ private:
   /// @brief Populates response type combo box
   /// @return List of available filter responses
   QStringList setItemsResponseTypeCombo();
+
+  /// @brief Converts the filter class to the one used by the ladder netlist module
+  static LadderNet::FilterClass ladderClass(FilterClass c);
+
+  /// @brief Shows/hides the transmission zeros table and passes the current
+  /// specifications to it
+  void updateTransmissionZeros();
+
+  /// @brief Tells whether the selected response uses the elliptic ladder builder
+  /// @return true for Elliptic and Chebyshev II
+  bool usesEllipticBuilder() const;
 
   /// @brief Gets frequency scale multiplier from combo box
   /// @param scale Scale string (GHz, MHz, kHz, Hz)

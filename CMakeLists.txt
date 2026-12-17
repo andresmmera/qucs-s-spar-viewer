@@ -66,6 +66,8 @@ CONFIGURE_FILE (
 INCLUDE_DIRECTORIES("${PROJECT_BINARY_DIR}")
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport)
+# Qt SVG is optional. It's only needed to export the schematic as SVG
+find_package(Qt6 OPTIONAL_COMPONENTS Svg)
 include_directories(
       ${Qt6Core_INCLUDE_DIRS}
       ${Qt6Gui_INCLUDE_DIRS}
@@ -300,6 +302,10 @@ target_include_directories(${QUCS_NAME}spar-viewer
 )
 
 TARGET_LINK_LIBRARIES( ${QUCS_NAME}spar-viewer Qt6::Core Qt6::Gui Qt6::Widgets Qt6::PrintSupport)
+IF(TARGET Qt6::Svg)
+  TARGET_LINK_LIBRARIES( ${QUCS_NAME}spar-viewer Qt6::Svg)
+  TARGET_COMPILE_DEFINITIONS( ${QUCS_NAME}spar-viewer PRIVATE HAVE_QT_SVG)
+ENDIF()
 SET_TARGET_PROPERTIES(${QUCS_NAME}spar-viewer PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 #INSTALL (TARGETS ${QUCS_NAME}spar-viewer DESTINATION bin)
 #

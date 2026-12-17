@@ -39,9 +39,13 @@ void Wire::adjust() {
 }
 
 QRectF Wire::boundingRect() const {
+  // The rectangle is padded to include the pen width. Otherwise, vertical and
+  // horizontal wires have an empty bounding rectangle and may not be repainted
+  // properly
   return QRectF(sourcePoint, QSizeF(destPoint.x() - sourcePoint.x(),
                                     destPoint.y() - sourcePoint.y()))
-      .normalized();
+      .normalized()
+      .adjusted(-1, -1, 1, 1);
 }
 
 void Wire::paint(QPainter *painter, const QStyleOptionGraphicsItem *,

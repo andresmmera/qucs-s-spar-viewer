@@ -6,6 +6,7 @@
 /// @copyright Copyright (C) 2019-2025 Andrés Martínez Mera
 /// @license GPL-3.0-or-later
 
+#include <algorithm>
 #include "Tools/DesignTools/Filtering/FilterDesignTool.h"
 
 FilterDesignTool::FilterDesignTool(QWidget *parent) : QWidget(parent) {
@@ -181,6 +182,22 @@ FilterDesignTool::FilterDesignTool(QWidget *parent) : QWidget(parent) {
   FilterDesignLayout->addWidget(EllipticTypeLabel, layout_row, 0);
   FilterDesignLayout->addWidget(EllipticTypeCombo, layout_row, 1);
 
+  //************** Transmission zeros (Generalized Chebyshev) ****************
+  layout_row++;
+  TransmissionZerosPanel = new TransmissionZerosWidget();
+  TransmissionZerosPanel->setVisible(false);
+  FilterDesignLayout->addWidget(TransmissionZerosPanel, layout_row, 0, 1, 3);
+  connect(TransmissionZerosPanel, &TransmissionZerosWidget::zerosChanged, this,
+          &FilterDesignTool::UpdateDesignParameters);
+
+  //************** Synthesis warning (Chebyshev II) ****************
+  layout_row++;
+  SynthesisWarningLabel = new QLabel();
+  SynthesisWarningLabel->setWordWrap(true);
+  SynthesisWarningLabel->setStyleSheet("color: #c0392b;");
+  SynthesisWarningLabel->setVisible(false);
+  FilterDesignLayout->addWidget(SynthesisWarningLabel, layout_row, 0, 1, 3);
+
   //***************  Minimum impedance achievable in the manufacturing process
   //**************
   layout_row++;
@@ -331,6 +348,8 @@ FilterDesignTool::~FilterDesignTool() {
   delete FC_ScaleCombobox;
   delete BW_ScaleCombobox;
   delete EllipticTypeCombo;
+  delete SynthesisWarningLabel;
+  delete TransmissionZerosPanel;
   delete FCSpinbox;
   delete BWSpinbox;
   delete RippleSpinbox;
@@ -349,17 +368,75 @@ FilterDesignTool::~FilterDesignTool() {
   delete MaximumZ_Unit_Label;
 }
 
+// Maps the "Filter class" combo to the ladder netlist module
+LadderNet::FilterClass FilterDesignTool::ladderClass(FilterClass c) {
+  switch (c) {
+  case Highpass:
+    return LadderNet::FilterClass::Highpass;
+  case Bandpass:
+    return LadderNet::FilterClass::Bandpass;
+  case Bandstop:
+    return LadderNet::FilterClass::Bandstop;
+  case Lowpass:
+  default:
+    return LadderNet::FilterClass::Lowpass;
+  }
+}
+
+// Shows/hides the transmission zeros table and passes the current
+// specifications to it
+void FilterDesignTool::updateTransmissionZeros() {
+  const bool isGeneralized =
+      (Filter_SP.FilterResponse == GeneralizedChebyshev) &&
+      (FilterImplementationCombo->currentIndex() == LC_LADDER);
+  TransmissionZerosPanel->setVisible(isGeneralized);
+  if (!isGeneralized) {
+    return;
+  }
+  TransmissionZerosPanel->setContext(ladderClass(Filter_SP.FilterType),
+                                     Filter_SP.fc, Filter_SP.bw,
+                                     static_cast<int>(Filter_SP.order));
+}
+
+// Elliptic and Chebyshev II filters share the same ladder builder
+bool FilterDesignTool::usesEllipticBuilder() const {
+  const QString response = FilterResponseTypeCombo->currentText();
+  return (response == QString("Elliptic")) ||
+         (response == QString("Chebyshev II"));
+}
+
 void FilterDesignTool::synthesize() {
   // Recalculate network
+  SynthesisWarningLabel->setVisible(false);
 
   int filter_type = FilterImplementationCombo->currentIndex();
 
   switch (filter_type) {
   case LC_LADDER:
-    if (FilterResponseTypeCombo->currentText() == QString("Elliptic")) {
+    if (FilterResponseTypeCombo->currentText() ==
+        QString("Generalized Chebyshev")) {
+      GeneralizedChebyshevFilter *GCF = new GeneralizedChebyshevFilter(Filter_SP);
+      GCF->synthesize();
+      if (GCF->hasError()) {
+        // Don't update the schematic. Tell the user what to change
+        SynthesisWarningLabel->setText(GCF->errorMessage());
+        SynthesisWarningLabel->setVisible(true);
+        delete GCF;
+        return;
+      }
+      SchContent = GCF->Schematic;
+      delete GCF;
+    } else if (usesEllipticBuilder()) {
       EllipticFilter *EF;
       EF = new EllipticFilter(Filter_SP);
       EF->synthesize();
+      if (EF->hasError()) {
+        // Don't update the schematic. Tell the user what to change
+        SynthesisWarningLabel->setText(EF->errorMessage());
+        SynthesisWarningLabel->setVisible(true);
+        delete EF;
+        return;
+      }
       SchContent = EF->Schematic;
       delete EF;
     } else {
@@ -420,11 +497,17 @@ void FilterDesignTool::synthesize() {
     break;
 
   case SEMILUMPED:
-    if (!FilterResponseTypeCombo->currentText().compare("Elliptic")) {
+    if (usesEllipticBuilder()) {
       EllipticFilter *SMLEF;
       SMLEF = new EllipticFilter(Filter_SP);
       SMLEF->setSemilumpedMode(true);
       SMLEF->synthesize();
+      if (SMLEF->hasError()) {
+        SynthesisWarningLabel->setText(SMLEF->errorMessage());
+        SynthesisWarningLabel->setVisible(true);
+        delete SMLEF;
+        return;
+      }
       SchContent = SMLEF->Schematic;
       delete SMLEF;
     } else {
@@ -451,13 +534,16 @@ void FilterDesignTool::synthesize() {
 void FilterDesignTool::ResposeComboChanged() {
   QString Response = FilterResponseTypeCombo->currentText();
   bool ActivateCauer = !Response.compare("Elliptic");
-  StopbandAttSpinbox->setVisible(ActivateCauer);
-  StopbandAttLabel->setVisible(ActivateCauer);
-  StopbandAttdBLabel->setVisible(ActivateCauer);
+  bool IsChebyshevII = !Response.compare("Chebyshev II");
+  bool ShowStopband = ActivateCauer || IsChebyshevII;
+  StopbandAttSpinbox->setVisible(ShowStopband);
+  StopbandAttLabel->setVisible(ShowStopband);
+  StopbandAttdBLabel->setVisible(ShowStopband);
 
+  // Chebyshev II is always built using the Type S layout (equal terminations)
   EllipticTypeCombo->setVisible(ActivateCauer);
   EllipticTypeLabel->setVisible(ActivateCauer);
-  if (ActivateCauer) {
+  if (ShowStopband) {
     TopologyCombo->setItemText(0, "Min L");
     TopologyCombo->setItemText(1, "Min C");
   } else {
@@ -468,6 +554,44 @@ void FilterDesignTool::ResposeComboChanged() {
   // By default, don't limit the order.
   OrderSpinBox->setMinimum(1);
   OrderSpinBox->setMaximum(100);
+  OrderSpinBox->setSingleStep(1);
+
+  // Chebyshev II: only odd orders are realisable as a lossless ladder with
+  // resistive terminations. The ladder builder is limited to order 11.
+  if (IsChebyshevII) {
+    OrderSpinBox->blockSignals(true);
+    OrderSpinBox->setMinimum(3);
+    OrderSpinBox->setMaximum(11);
+    OrderSpinBox->setSingleStep(2);
+    if (OrderSpinBox->value() % 2 == 0) {
+      OrderSpinBox->setValue(
+          std::min(OrderSpinBox->value() + 1, OrderSpinBox->maximum()));
+    }
+    OrderSpinBox->blockSignals(false);
+    RippleLabel->hide();
+    RippleSpinbox->hide();
+    RippledBLabel->hide();
+    UpdateDesignParameters();
+    return;
+  }
+
+  // Generalized Chebyshev: only odd orders (equal terminations). Up to 11
+  if (!Response.compare("Generalized Chebyshev")) {
+    OrderSpinBox->blockSignals(true);
+    OrderSpinBox->setMinimum(3);
+    OrderSpinBox->setMaximum(11);
+    OrderSpinBox->setSingleStep(2);
+    if (OrderSpinBox->value() % 2 == 0) {
+      OrderSpinBox->setValue(
+          std::min(OrderSpinBox->value() + 1, OrderSpinBox->maximum()));
+    }
+    OrderSpinBox->blockSignals(false);
+    RippleLabel->show();
+    RippleSpinbox->show();
+    RippledBLabel->show();
+    UpdateDesignParameters();
+    return;
+  }
 
   // Bessel, Gaussian and Legendre filter types are tabulated and the data is
   // limited
@@ -513,6 +637,16 @@ void FilterDesignTool::ResposeComboChanged() {
 // specificatios
 void FilterDesignTool::UpdateDesignParameters() {
   Filter_SP.Implementation = FilterImplementationCombo->currentText();
+  // Chebyshev II requires an odd order (see EllipticFilter::ChebyshevTypeII)
+  if (((FilterResponseTypeCombo->currentText() == QString("Chebyshev II")) ||
+       (FilterResponseTypeCombo->currentText() ==
+        QString("Generalized Chebyshev"))) &&
+      (OrderSpinBox->value() % 2 == 0)) {
+    OrderSpinBox->blockSignals(true);
+    OrderSpinBox->setValue(
+        std::min(OrderSpinBox->value() + 1, OrderSpinBox->maximum()));
+    OrderSpinBox->blockSignals(false);
+  }
   Filter_SP.order = OrderSpinBox->value();
 
   ////////////////////////////////////////////////////////////////////////////
@@ -520,7 +654,9 @@ void FilterDesignTool::UpdateDesignParameters() {
   static const QMap<QString, ResponseType> responseMap{
       {"Chebyshev", Chebyshev}, {"Butterworth", Butterworth},
       {"Elliptic", Elliptic},   {"Bessel", Bessel},
-      {"Gaussian", Gaussian},   {"Legendre", Legendre}};
+      {"Gaussian", Gaussian},   {"Legendre", Legendre},
+      {"Chebyshev II", ChebyshevII},
+      {"Generalized Chebyshev", GeneralizedChebyshev}};
 
   const QString responseKey = FilterResponseTypeCombo->currentText();
   if (responseMap.contains(responseKey)) {
@@ -627,6 +763,18 @@ void FilterDesignTool::UpdateDesignParameters() {
     FC_Label->setText(QString("Central freq"));
   }
 
+  // Chebyshev II: the frequency specifications refer to the stopband edge, i.e.
+  // the frequency at which the attenuation reaches the stopband attenuation
+  if (Filter_SP.FilterResponse == ChebyshevII) {
+    if (disableBWControls) {
+      FC_Label->setText(QString("Stopband edge"));
+    } else {
+      BW_Label->setText(QString("BW at As"));
+    }
+  } else {
+    BW_Label->setText(QString("Bandwidth"));
+  }
+
   ////////////////////////////////////////////////////////////////////////////
 
   ////////////////////////////////////////////////////////////////////////////
@@ -646,6 +794,18 @@ void FilterDesignTool::UpdateDesignParameters() {
   Filter_SP.MS_Subs = MS_Subs;
   Filter_SP.resonatorValues =
       resonator_values_scaled; // Direct-coupled filters only
+  ////////////////////////////////////////////////////////////////////////////
+
+  ////////////////////////////////////////////////////////////////////////////
+  // Generalized Chebyshev: transmission zeros
+  updateTransmissionZeros();
+  Filter_SP.TransmissionZeros.clear();
+  if (!TransmissionZerosPanel->isHidden()) {
+    const QVector<double> zeros = TransmissionZerosPanel->zeros();
+    for (double fz : zeros) {
+      Filter_SP.TransmissionZeros.push_back(fz);
+    }
+  }
   ////////////////////////////////////////////////////////////////////////////
 
   synthesize();
@@ -709,6 +869,8 @@ void FilterDesignTool::setSettings_LC_Ladder() {
   QStringList filter_response;
   filter_response = DefaultFilterResponses;
   filter_response.append("Elliptic");
+  filter_response.append("Chebyshev II");
+  filter_response.append("Generalized Chebyshev");
   FilterResponseTypeCombo->clear();
   FilterResponseTypeCombo->addItems(filter_response);
 
@@ -1094,6 +1256,7 @@ void FilterDesignTool::setSettings_Semilumped() {
   FilterResponseTypeCombo->clear();
   FilterResponseTypeCombo->addItems(DefaultFilterResponses);
   FilterResponseTypeCombo->addItem("Elliptic");
+  FilterResponseTypeCombo->addItem("Chebyshev II");
   FilterResponseTypeCombo->setCurrentIndex(0); // Chebyshev
 
   if (!FilterResponseTypeCombo->currentText().compare("Elliptic")) {

@@ -41,20 +41,17 @@ QString QucsSExporter::parseResistor_QucsS(ComponentInfo Comp) {
   case 0: // Horizontal orientation
     x_text = -30;
     y_text = -50;
-
-    // Save pin position. This is needed for wiring later
-    ComponentPinMap[Comp.ID][0] = QPoint(x_pos - 30, y_pos); // Pin 1
-    ComponentPinMap[Comp.ID][1] = QPoint(x_pos + 30, y_pos); // Pin 2
     break;
   case 1: // Vertical orientation
     x_text = 10;
     y_text = -10;
-
-    // Save pin position. This is needed for wiring later
-    ComponentPinMap[Comp.ID][0] = QPoint(x_pos, y_pos + 30); // Pin 1
-    ComponentPinMap[Comp.ID][1] = QPoint(x_pos, y_pos - 30); // Pin 2
     break;
   }
+
+  // Save pin position. This is needed for wiring later. The position depends
+  // on the rotation, not on the type of component
+  ComponentPinMap[Comp.ID][0] = lumpedPinPosition(Comp, x_pos, y_pos, 0); // Pin 1
+  ComponentPinMap[Comp.ID][1] = lumpedPinPosition(Comp, x_pos, y_pos, 1); // Pin 2
 
   QString componentLine =
       QString("<R %1 %2 %3 %4 %5 %6 0 %7 \"%8\" %9 \"26.85\" 0 \"0.0\" 0 "
